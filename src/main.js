@@ -168,7 +168,7 @@ $('start').addEventListener('click', async () => {
   $('error').textContent = '';
   $('results').hidden = true;
   outputs = [];
-  let inputName = 'reelcut_input';
+  let inputName = '/input/video';
   try {
     const clipLength = getClipLength();
     const duration = await getDuration(selectedFile);
@@ -177,7 +177,11 @@ $('start').addEventListener('click', async () => {
     if (count > 300) throw new Error('This would create more than 300 clips. Choose a longer clip duration.');
     await loadEngine();
     setProgress(5, 'Reading video…');
-    await ffmpeg.writeFile(inputName, new Uint8Array(await selectedFile.arrayBuffer()));
+    // Mount the file so FFmpeg reads it in pieces instead of loading it all into memory.
+    await ffmpeg.createDir('/input');
+    const ext = selectedFile.name.split('.').pop().toLowerCase();
+    inputName = `/input/video.${ext}`;
+    await ffmpeg.mount('WORKERFS', { blobs: [{ name: `video.${ext}`, data: selectedFile }] }, '/input');
 
     const baseName = safeName(selectedFile.name);
     const quality = $('quality').value;
@@ -221,7 +225,7 @@ $('start').addEventListener('click', async () => {
       await ffmpeg.exec(args);
       ffmpeg.off('log', onLog);
       const data = await ffmpeg.readFile(out);
-      outputs.push({ name: out, data: new Uint8Array(data), seconds: clipSeconds });
+      outputs.push({ name: out, data: new Blob([data], { type: 'video/mp4' }), seconds: clipSeconds });
       await ffmpeg.deleteFile(out);
       setProgress(8 + ((i + 1) / count) * 86, `Created clip ${i + 1} of ${count}`);
     }
@@ -232,7 +236,7 @@ $('start').addEventListener('click', async () => {
     showError(`Could not process this video: ${error?.message || error}\nMake sure the dev server is running, then check the Console (F12).`);
     setProgress(0, 'Processing stopped');
   } finally {
-    try { await ffmpeg.deleteFile(inputName); } catch {}
+    try { await ffmpeg.unmount('/input'); await ffmpeg.deleteDir('/input'); } catch {}
     $('start').disabled = false;
   }
 });
@@ -249,13 +253,17 @@ function renderResults(duration, clipLength) {
     const meta = document.createElement('div'); meta.className = 'clipmeta'; meta.textContent = `${clip.seconds.toFixed(1)} seconds • ${clip.name}`;
     left.append(name, meta);
     const button = document.createElement('button'); button.className = 'download'; button.textContent = '⬇ Download MP4';
-    button.addEventListener('click', () => downloadBlob(new Blob([clip.data], { type: 'video/mp4' }), clip.name));
+    button.addEventListener('click', () => downloadBlob(clip.data, clip.name));
     row.append(left, button); list.append(row);
   });
   $('results').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 $('zip').addEventListener('click', async () => {
   if (!outputs.length) return;
+  if (outputs.reduce((total, clip) => total + clip.data.size, 0) > 1024 ** 3) {
+    showError('These clips are too large to ZIP. Download them one at a time.');
+    return;
+  }
   $('zip').disabled = true; $('zip').textContent = 'Preparing ZIP…';
   try {
     const zip = new JSZip();
