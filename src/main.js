@@ -48,7 +48,7 @@ function downloadBlob(blob, filename) {
   link.click();
   link.remove();
 
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => URL.revokeObjectURL(url), 10 * 60 * 1000);
 }
 
 for (const type of ['dragenter','dragover','dragleave','drop']) {
@@ -260,6 +260,26 @@ function renderResults(duration, clipLength) {
 }
 $('zip').addEventListener('click', async () => {
   if (!outputs.length) return;
+    if (window.showDirectoryPicker) {
+    try {
+      const folder = await window.showDirectoryPicker({ mode: 'readwrite' });
+      $('zip').disabled = true;
+      for (const [i, clip] of outputs.entries()) {
+        $('zip').textContent = `Saving ${i + 1} of ${outputs.length}…`;
+        const file = await folder.getFileHandle(clip.name, { create: true });
+        const writer = await file.createWritable();
+        await writer.write(clip.data);
+        await writer.close();
+      }
+      $('error').textContent = '';
+    } catch (error) {
+      if (error.name !== 'AbortError') showError(`Saving failed: ${error.message}`);
+    } finally {
+      $('zip').disabled = false;
+      $('zip').textContent = 'Download all (.ZIP)';
+    }
+    return;
+  }
   if (outputs.reduce((total, clip) => total + clip.data.size, 0) > 1024 ** 3) {
     showError('These clips are too large to ZIP. Download them one at a time.');
     return;
